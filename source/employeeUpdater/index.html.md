@@ -98,7 +98,7 @@ approvalLimit | Integer | If passed, determines who the employee should forward 
 overLimitApprover | String | Who the manager should forward reports to if a report is over `approvalLimit`. Required if an `approvalLimit` is specified
 limitApprover | String | Alias for `overLimitApprover`
 workerStatus | String | If "On Leave", they won't be added as any employee's manager. They'll be replaced by their own manager
-isTerminated | Boolean | If set to true, the employee will be removed from the `policyID`
+isTerminated | Boolean | If set to true, the employee will be removed from the `policyID`, and the limits of their Expensify Cards will be set to 0. If `additionalPolicyIDs` is also passed, the employee is moved to those policies instead, and their Expensify Cards are not changed
 domainGroupID | String | The ID of the domain group this domain member should be added to<br/><i>See note below</i>.
 approvesTo | String | If a valid email address is passed, determines who the employee should forward the report to
 role | String | One of `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest`. If passed, specifies the role of the account in the `policyID` and `additionalPolicyIDs` policies in Expensify. Policy owners and the account running the request cannot have their role demoted from `admin`.<br/><i>See [Employee roles](#employee-roles) below</i>.
