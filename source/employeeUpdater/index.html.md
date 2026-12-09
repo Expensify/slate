@@ -101,8 +101,10 @@ workerStatus | String | If "On Leave", they won't be added as any employee's man
 isTerminated | Boolean | If set to true, the employee will be removed from the `policyID`
 domainGroupID | String | The ID of the domain group this domain member should be added to<br/><i>See note below</i>.
 approvesTo | String | If a valid email address is passed, determines who the employee should forward the report to
-role | String | One of `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest`. If passed, specifies the role of the account in the `policyID` and `additionalPolicyIDs` policies in Expensify. Policy owners and the account running the request cannot have their role demoted from `admin`.<br/><i>See [Employee roles](#employee-roles) below</i>.
+role | String | One of `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest`. If passed, specifies the role of the account in the `policyID` policy in Expensify. It also applies to the `additionalPolicyIDs` policies and to the policies where the employee is added as an approver, unless one of the fields below sets a different role for them. Policy owners and the account running the request cannot have their role changed on any policy.<br/><i>See [Employee roles](#employee-roles) below</i>.
 additionalPolicyIDs | JSON array | List of additional policies the employee should be added to
+additionalPolicyIDsRole | String | One of `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest`. If passed, specifies the role of the employee in all of their `additionalPolicyIDs` policies. It overrides `defaultAdditionalPolicyIDRole`.<br/><i>See [Roles on other policies](#roles-on-other-policies) below</i>.
+crossPolicyApproversRole | String | One of `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest`. If passed, specifies the role of the employee in the policies where Expensify adds them as an approver because `shouldFixApprovalChains` is `true`. It overrides `defaultCrossPolicyApproverRole`.<br/><i>See [Roles on other policies](#roles-on-other-policies) below</i>.
 shouldRemoveFromUnassignedPolicies | Boolean | Whether to remove an employee from policies they're not direcly assigned to via `policyID`, `additionalPolicyIDs`, or as another employee's `managerEmail`. Defaults to `false`.
 defaultTags | JSON Array | Default tag values when the employee creates an expense on that policy.
 
@@ -127,7 +129,7 @@ Value | Role in Expensify | Description
 `guest` | Guest | Submit reports with limited visibility of the policy
 
 <aside class="notice">
-    <strong>Important note on Control-only roles</strong>: Collect policies only support the <code>user</code> and <code>admin</code> roles. All other roles need a Control policy. If you pass another role for an employee of a Collect policy, the update fails for that policy.
+    <strong>Important note on Control-only roles</strong>: Collect policies only support the <code>user</code> and <code>admin</code> roles. All other roles need a Control policy. If you pass another role for an employee of a Collect policy, Expensify gives the employee the <code>user</code> role on that policy only. The employee keeps the requested role on their other policies. The update does not fail. Expensify lists each change in <code>roleAdjustments</code> in the response and in the summary email.
 </aside>
 <aside class="notice">
     <strong>Important note on <code>approveOnly</code></strong>: Approve-only members can't create expenses on the policy. For this reason, Expensify does not give the <code>approveOnly</code> role to an employee if:
@@ -136,7 +138,72 @@ Value | Role in Expensify | Description
         <li>The policy is their primary policy</li>
         <li>Their domain group restricts them to the policy</li>
     </ul>
+    If Expensify refuses the <code>approveOnly</code> role for an employee, the job does not fail. Expensify gives the employee the <code>user</code> role on that policy only. Expensify continues with the other employees and lists the change in <code>roleAdjustments</code>. The next run requests <code>approveOnly</code> again. If the reason for the refusal still exists, Expensify uses <code>user</code> again and lists the change again.
+    A dry run never shows these refusals, because Expensify only learns about a refusal when it updates the policy. The summary of a dry run can show <code>approveOnly</code> for an employee who gets <code>user</code> in a real run.
+    <br>The job also uses <code>setEmployeePrimaryPolicy</code>. A primary policy cannot give the <code>approveOnly</code> role. If the row has the <code>approveOnly</code> role and the job would set its <code>policyID</code> policy as the primary policy, Expensify gives the employee the <code>user</code> role on that policy only. The employee keeps all other memberships and the requested role on them. Expensify lists the change in <code>roleAdjustments</code>. With <code>all_employees</code>, this applies to every employee. With <code>new_employees</code>, this applies only to an employee who is not a member of the <code>policyID</code> policy yet. With <code>none</code>, this rule does not apply. A dry run shows these changes.
 </aside>
+
+### Roles on other policies
+
+One employee can have a different role on each policy. For example, an employee can be a `user` on their own policy and `approveOnly` on the policies where they only approve reports.
+
+Use these four fields to set the role:
+
+Field | Where | Sets the role for
+----- | ----- | -----------------
+`defaultAdditionalPolicyIDRole` | Job description | Every `additionalPolicyIDs` membership
+`defaultCrossPolicyApproverRole` | Job description | Every approver that Expensify adds to another policy
+`additionalPolicyIDsRole` | Employee row | The `additionalPolicyIDs` memberships of this employee. One role applies to all of them
+`crossPolicyApproversRole` | Employee row | This employee, when Expensify adds them as an approver on another policy
+
+Each field accepts the same values as `role`. These rules apply:
+
+- **Precedence:** the field on the employee row wins. Then the default in the job description. Then the employee's `role`.
+- **Not set:** a missing field, `null`, an empty string, and a string with only spaces all mean that the field is not set.
+- **Invalid values:** an invalid value in the job description makes the job fail with a 400 response before any change. An invalid value on an employee row skips that employee. The reason is in `skippedEmployees`. Expensify never replaces an invalid value with another role.
+- **The row of the approver decides:** if Alice and Carol both report to Bob, the `crossPolicyApproversRole` on Bob's row sets Bob's role on their policies. If Bob has no row in the request, for example when `isPartialData` is `true`, Bob gets `defaultCrossPolicyApproverRole`.
+- **One role for each policy:** if an employee reaches the same policy in more than one way, the first way in this list decides: `policyID`, then `additionalPolicyIDs`, then automatic approver.
+- **Every run syncs the role:** Expensify sets the role for new and for existing members. Expensify updates a member only when the role or another detail of the member is different in Expensify. If nothing is different, Expensify makes no update. A later run replaces a role that someone changed by hand in Expensify.
+- **Protected accounts:** Expensify never changes the role of the owner of a policy on that policy. Expensify never changes the role of the account that runs the request, on any policy. Expensify does not protect a policy owner on the other policies. On the `policyID` policy, a `role` that is not `admin` for these accounts skips the row. The reason is in `skippedEmployees`. On the `additionalPolicyIDs` policies and on the policies where Expensify adds them as an approver, Expensify keeps the role `admin`. Expensify lists each of these memberships in `roleAdjustments` with `effectiveRole` set to `admin`. Expensify lists them in every run, but sends them only when another detail is different.
+
+#### Policies that cannot take the role
+
+- **Control-only role on a Collect policy:** Expensify gives the employee the `user` role on that policy only. This includes the `policyID` policy. The employee keeps the requested role on their other policies. Expensify lists the change in `roleAdjustments`.
+- **Personal policy:** Expensify skips that membership and continues with the other policies of the employee. Expensify lists the skip in `skippedMemberships`.
+
+Neither case stops the job.
+
+#### Example
+
+Policies `A` and `B` are Control policies. Policy `C` is a Collect policy.
+
+Job description (other keys not shown):
+
+```json
+{
+    "defaultCrossPolicyApproverRole": "approveOnly",
+    "defaultAdditionalPolicyIDRole": "auditor"
+}
+```
+
+Employee data:
+
+```json
+[
+    {"employeeEmail": "bob@domain.com",   "managerEmail": "ceo@domain.com", "policyID": "A", "employeeID": "1", "role": "cardAdmin"},
+    {"employeeEmail": "alice@domain.com", "managerEmail": "bob@domain.com", "policyID": "B", "employeeID": "2", "additionalPolicyIDs": ["C"], "additionalPolicyIDsRole": "user"},
+    {"employeeEmail": "dana@domain.com",  "managerEmail": "bob@domain.com", "policyID": "A", "employeeID": "3", "additionalPolicyIDs": ["C"]}
+]
+```
+
+Result:
+
+Employee | Policy | Role | Why
+-------- | ------ | ---- | ---
+Bob | A | `cardAdmin` | `role`
+Bob | B | `approveOnly` | Expensify added Bob as the approver of Alice. Bob's row has no `crossPolicyApproversRole`, so the job description default applies
+Alice | C | `user` | `additionalPolicyIDsRole` on Alice's row
+Dana | C | `user` | The job description default is `auditor`. `auditor` is a Control-only role and C is a Collect policy. Expensify lists the change in `roleAdjustments`
 
 # Request format
 
@@ -308,6 +375,8 @@ shouldFixApprovalChains | Boolean | `true` (default), `false` | Dictates whether
 shouldSkipNotificationEmail | Boolean | `true`, `false` (default) | If set to `true`, employees who get invited to a policy will not receive an email.
 fixFirstLevelManagersOnly | Boolean | `true`, `false` (default) | Only relevant when `shouldFixApprovalChains` is `true`. When set to `true`, Expensify will only invite **direct** (first-level) managers to policies — it will not walk further up the approval chain. Any newly-invited manager whose own manager is not on the policy will have their `submitsTo` set to the policy's default approver instead.
 isPartialData | Boolean | `true`, `false` (default) | Set to `true` when a request contains only some of your employees, for example when you send each change as it happens. Expensify will then add each employee's managers (`managerEmail` and `approvesTo`) to the employee's policy, even if the managers' own records aren't in the request. Only applies when `shouldFixApprovalChains` is `true`
+defaultAdditionalPolicyIDRole | String | `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest` | The role of every employee in their `additionalPolicyIDs` policies, when the employee has no `additionalPolicyIDsRole`. If not set, the employee's `role` applies. An invalid value makes the job fail with a 400 response before any change.<br/><i>See [Roles on other policies](#roles-on-other-policies) below</i>.
+defaultCrossPolicyApproverRole | String | `user`, `auditor`, `admin`, `cardAdmin`, `paymentsAdmin`, `peopleAdmin`, `approveOnly`, `guest` | The role of every approver that Expensify adds to another policy, when the approver has no `crossPolicyApproversRole`. If not set, the approver's `role` applies. `approveOnly` is the role with the fewest permissions for this use. An invalid value makes the job fail with a 400 response before any change. Only applies when `shouldFixApprovalChains` is `true`.<br/><i>See [Roles on other policies](#roles-on-other-policies) below</i>.
 
 - `inputSettings`
 
@@ -357,6 +426,22 @@ entity | String |  | Should always be set to `generic`.
             "email": "employee7@domain.com",
             "reason": "Invalid manager email address 'manager@domain '"
         }
+    ],
+    "roleAdjustments": [
+        {
+            "email": "dana@domain.com",
+            "policyID": "C",
+            "requestedRole": "auditor",
+            "effectiveRole": "user",
+            "reason": "The 'auditor' role is only available on Control workspaces"
+        }
+    ],
+    "skippedMemberships": [
+        {
+            "email": "employee8@domain.com",
+            "policyID": "D",
+            "reason": "The workspace is a personal workspace"
+        }
     ]
 }
 ```
@@ -378,3 +463,7 @@ Key | Meaning
 `diff`, `diffToAdd`, `diffToRemove` | Email addresses of employees that were or would have been invited or removed from policies, grouped by policy IDs
 `securityGroupEmployeesMap` | Email addresses of employees that were or would have been assigned to Domain Groups, grouped by domain group IDs
 `skippedEmployees` | List of employees that could not be updated, with a reason why
+`roleAdjustments` | List of memberships where Expensify used another role than the requested one. The reason is one of: the policy cannot take the role, the member is a protected policy owner or the account that runs the request (`effectiveRole` is `admin`), or Expensify refused the `approveOnly` role for the member (`effectiveRole` is `user`). Each item has `email`, `policyID`, `requestedRole`, `effectiveRole`, and `reason`. Expensify always returns this key. The list is empty when there is nothing to report. It is part of every response, including dry runs
+`skippedMemberships` | List of memberships that Expensify skipped, for example because the policy is a personal policy. Each item has `email`, `policyID`, and `reason`. Expensify always returns this key. The list is empty when there is nothing to report. It is part of every response, including dry runs
+
+The summary email sent to the `onFinish` recipients has the same information. It has the sections "The following roles were changed:" for `roleAdjustments` and "The following workspace memberships were skipped:" for `skippedMemberships`.
