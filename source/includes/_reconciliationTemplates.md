@@ -185,6 +185,7 @@ convertedAmount | The converted amount of the expense, in cents
 created | The expense's created date, in format `yyyy-MM-dd`
 currency | The currency of the expense
 currencyConversionRate | The conversion rate of the expense.
+details | Optional transaction fields. See [Transaction details](#transaction-details).
 externalID | The External ID of the expense.
 ID | The ID of the expense
 isAmountModified() | Whether or not the expense has a numerical modified amount present.
@@ -209,6 +210,27 @@ tag | The tag of the expense
 taxAmount | The tax amount on the expense.
 taxExternalID | The externalID of the tax on the expense.
 taxRate | The tax rate on the expense.
+
+### Transaction details
+
+> Export the acquirer reference number, or leave the output blank if the field is missing:
+
+```freemarker
+${expense.details.AcquirerReferenceData!""}
+```
+
+`expense.details` contains optional fields for reported and unreported transactions. The available fields depend on the transaction and its card feed. Use `!""` after a field name to output a blank value if that field is missing.
+
+Name | Description
+-------- | ---------
+`details.AcquirerReferenceData` | The acquirer reference number (ARN) supplied by the card feed. It is a string and preserves leading zeros.
+`details.origAmt` | The stored amount in the original currency, such as `-2400` for a charge of 24.00. The value keeps its original sign and can be an integer or a string.
+`details.origCur` | The original currency code, such as `CAD`.
+`details.posted` | The stored posting date, often in `yyyyMMdd` format. Use `expense.posted` for the `yyyy-MM-dd` format.
+`details.stmtdate` | The stored statement date, often in `yyyyMMdd` format.
+`details.type` | The stored transaction type.
+
+You can also use `${expense.details}` to output these fields as JSON.
 
 ## Imports
 
